@@ -424,7 +424,7 @@ function loadPlugins() {
           const botNumber = sock.user.id.split(":")[0];
           const fromMe = msg.key.fromMe || sender === botNumber;
           let messageText = msg.message?.conversation || msg.message?.extendedTextMessage?.text || "";
-          let messageType = Object.keys(msg.message || {})[0];
+              let messageType = Object.keys(msg.message || {})[0];
 
           const activos = fs.existsSync("./activos.json") ? JSON.parse(fs.readFileSync("./activos.json")) : {};
           const lista = fs.existsSync("./lista.json") ? JSON.parse(fs.readFileSync("./lista.json")) : [];
@@ -435,6 +435,118 @@ function loadPlugins() {
           console.log(chalk.cyan(`💬 Tipo: ${messageType}`));
           console.log(chalk.cyan(`💬 Mensaje: ${chalk.bold(messageText || "📂 (Mensaje multimedia)")}`));
           console.log(chalk.gray("──────────────────────────"));
+          // ===== DETECTOR COMPROVANTE M-PESA / E-MOLA =====
+          // ===== AGUARDANDO NÚMERO DO CLIENTE =====
+          try {
+            const rawNum = (messageText || "").trim();
+            if (!fromMe && /^\d{9}$/.test(rawNum)) {
+              const fsN = require("fs");
+              let compN = { pendentes:{}, usadas:{}, aguardando:{} }; try { compN = JSON.parse(fsN.readFileSync("./comprovantes.json","utf-8")); } catch(e){}
+              if (!compN.aguardando) compN.aguardando = {};
+              const senderKey = msg.key.participant || msg.key.remoteJid;
+              const ag = compN.aguardando[senderKey] || compN.aguardando[sender];
+              if (ag) {
+                const ids = Object.keys(compN.pendentes||{}).map(n=>parseInt(n)).filter(n=>!isNaN(n));
+                const nid = String((ids.length ? Math.max(...ids) : 0) + 1);
+                compN.pendentes[nid] = { ...ag, numero: rawNum, chat: chatId };
+                delete compN.aguardando[senderKey]; delete compN.aguardando[sender];
+                fsN.writeFileSync("./comprovantes.json", JSON.stringify(compN,null,2));
+                const labelTipo = ag.tipo === "emola" ? "🟡 E-MOLA" : "🔴 M-PESA";
+                await sock.sendMessage(chatId, { text: `⏳ *PAGAMENTO #${nid} RECEBIDO*\n🏦 Tipo: ${labelTipo}\n━━━━━━━━━━━━━━━━━━━\n🔑 *ID:* ${ag.ref}\n💰 *Valor:* ${ag.valor}MT\n📦 *Pacote:* ${ag.megas}\n📱 *Número:* ${rawNum}\n👤 *Nome:* ${ag.nome || "Cliente"}\n📍 *Destino:* ${ag.destino || "-"} (${(ag.tipo||"").toUpperCase()})\n━━━━━━━━━━━━━━━━━━━\n👑 ADM: \`.c ${nid}\` confirmar | \`.c ${nid} r\` cancelar`, mentions:[msg.key.participant || msg.key.remoteJid] }, { quoted: msg });
+                return;
+              }
+            }
+          } catch(eNum){ console.error("❌ AGUARDANDO NUM ERRO:", eNum); }
+          // ===== FIM AGUARDANDO =====
+
+          try {
+            const rawComp = (messageText || "").trim();
+            console.log("🔍 DETECTOR:", JSON.stringify(rawComp.slice(0,130)));
+            const isBotMsg = fromMe || rawComp.startsWith("🚨") || rawComp.startsWith("⏳") || rawComp.startsWith("✅") || rawComp.startsWith("❌") || rawComp.includes("PAGAMENTO #");
+            const isCmdDet = rawComp.startsWith(".") || rawComp.startsWith("/") || rawComp.startsWith("!");
+            const isMpesa = /confirmado/i.test(rawComp);
+            const isEmola = /id da transacao/i.test(rawComp) && /para conta/i.test(rawComp);
+            if (!isBotMsg && !isCmdDet && (isMpesa || isEmola) && /Transferiste/i.test(rawComp)) {
+              const fsD = require("fs");
+              const chatDet = chatId;
+              const senderDet = msg.key.participant || msg.key.remoteJid;
+              let ref = "", valor = 0, destino = "", nomeDest = "", tipoConta = "";
+              const valorM = rawComp.match(/Transferiste\s*([\d.,]+)\s*MT/i);
+              if (valorM) valor = parseFloat(valorM[1].replace(",","."));
+              if (isMpesa) {
+                tipoConta = "mpesa";
+                const refM = rawComp.match(/Confirmado\s+([A-Z0-9]{6,})/i);
+                if (refM) ref = refM[1].toUpperCase();
+                const destM = rawComp.match(/para\s+258?(\d{9})/i);
+                if (destM) destino = destM[1].slice(-9);
+                const nomeM = rawComp.match(/para\s+258?\d{9}\s*[-–—:]\s*([A-Za-zÀ-ÿ ]+)/i);
+                if (nomeM) nomeDest = nomeM[1].trim().split("\n")[0].trim();
+              } else {
+                tipoConta = "emola";
+                const refM = rawComp.match(/ID da transacao\s+([A-Z0-9.\-]+)/i);
+                if (refM) ref = refM[1].toUpperCase();
+                const destM = rawComp.match(/para conta\s+(\d{9})/i);
+                if (destM) destino = destM[1].slice(-9);
+                const nomeM = rawComp.match(/nome:\s*([A-Za-zÀ-ÿ ]+?)(?:\s+as\s|\s+de\s|\n|$)/i);
+                if (nomeM) nomeDest = nomeM[1].trim();
+              }
+              console.log("🔍 DETECTOR parsed:", tipoConta, ref, valor, destino);
+              if (ref && valor) {
+                const valorInt = String(Math.round(valor));
+                let numeroCli = "";
+                for (const l of rawComp.split("\n").map(s=>s.trim())) { if (/^\d{9}$/.test(l) && l !== destino) numeroCli = l; }
+                if (!numeroCli) {
+                  // Sem número no comprovativo -> pede, não inventa, não cria pendente
+                  const fsD2 = require("fs");
+                  let comp = { pendentes:{}, usadas:{}, aguardando:{} }; try { comp = JSON.parse(fsD2.readFileSync("./comprovantes.json","utf-8")); } catch(e){}
+                  if (!comp.aguardando) comp.aguardando = {};
+                  let precosG2 = {}; try { precosG2 = JSON.parse(fsD2.readFileSync("./precos_grupo.json","utf-8")); } catch(e){}
+                  const precosTmp = precosG2[chatDet] || {};
+                  const labelTipo2 = tipoConta === "emola" ? "🟡 E-MOLA" : "🔴 M-PESA";
+                  comp.aguardando[senderDet] = { sender: senderDet, ref, valor, megas: precosTmp[valorInt], nome: nomeDest || "Cliente", chat: chatDet, tipo: tipoConta, destino };
+                  comp.aguardando[sender] = comp.aguardando[senderDet];
+                  fsD.writeFileSync("./comprovantes.json", JSON.stringify(comp,null,2));
+                  await sock.sendMessage(chatDet, { text: `📱 *FALTA O TEU NÚMERO* ${labelTipo2}
+━━━━━━━━━━━━━━━━━━━
+🔑 *ID:* ${ref}
+💰 *Valor:* ${valor}MT
+📦 *Pacote:* ${precosTmp[valorInt]}
+━━━━━━━━━━━━━━━━━━━
+⚠️ Mandaste o comprovativo sem o número.
+
+Envia só o teu número de 9 dígitos, exemplo:
+\`857623794\`
+
+Depois disso vou criar o teu PAGAMENTO para o ADM confirmar.`, mentions:[senderDet] }, { quoted: msg });
+                  return;
+                }
+                let precosG = {}; try { precosG = JSON.parse(fsD.readFileSync("./precos_grupo.json","utf-8")); } catch(e){}
+                let contasG = {}; try { contasG = JSON.parse(fsD.readFileSync("./contas_grupo.json","utf-8")); } catch(e){}
+                let comp = { pendentes:{}, usadas:{} }; try { comp = JSON.parse(fsD.readFileSync("./comprovantes.json","utf-8")); } catch(e){}
+                if (!comp.pendentes) comp.pendentes = {}; if (!comp.usadas) comp.usadas = {};
+                const precos = precosG[chatDet] || {};
+                const contas = contasG[chatDet] || { emola:[], mpesa:[] };
+                const contasTipo = contas[tipoConta] || [];
+                const labelTipo = tipoConta === "emola" ? "🟡 E-MOLA" : "🔴 M-PESA";
+                if (comp.usadas[ref]) {
+                  await sock.sendMessage(chatDet, { text: `🚨 *COMPROVANTE JÁ USADO!* ${labelTipo}\n🔖 Ref: \`${ref}\`` }, { quoted: msg });
+                } else if (!precos[valorInt]) {
+                  await sock.sendMessage(chatDet, { text: `❌ *VALOR SEM PACOTE* ${labelTipo}\n💰 ${valor}MT - usa .tabela` }, { quoted: msg });
+                } else if (contasTipo.length > 0 && destino && !contasTipo.some(c => (c.numero||"").slice(-9) === destino)) {
+                  await sock.sendMessage(chatDet, { text: `❌ *REJEITADO* ${labelTipo}\n🔖 Ref: \`${ref}\`\n💰 ${valor}MT\n⚠️ Destino ${destino} não bate` }, { quoted: msg });
+                } else {
+                  const ids = Object.keys(comp.pendentes).map(n=>parseInt(n)).filter(n=>!isNaN(n));
+                  const nid = String((ids.length ? Math.max(...ids) : 0) + 1);
+                  const megas = precos[valorInt];
+                  comp.pendentes[nid] = { sender: senderDet, ref, valor, megas, numero: numeroCli, nome: nomeDest || "Cliente", chat: chatDet, tipo: tipoConta };
+                  fsD.writeFileSync("./comprovantes.json", JSON.stringify(comp,null,2));
+                  await sock.sendMessage(chatDet, { text: `⏳ *PAGAMENTO #${nid} RECEBIDO*\n🏦 Tipo: ${labelTipo}\n━━━━━━━━━━━━━━━━━━━\n🔑 *ID:* ${ref}\n💰 *Valor:* ${valor}MT\n📦 *Pacote:* ${megas}\n📱 *Número:* ${numeroCli}\n👤 *Nome:* ${nomeDest || "Cliente"}\n📍 *Destino:* ${destino} (${tipoConta.toUpperCase()})\n━━━━━━━━━━━━━━━━━━━\n👑 ADM: \`.c ${nid}\` confirmar | \`.c ${nid} r\` cancelar`, mentions:[senderDet] }, { quoted: msg });
+                }
+              }
+            }
+          } catch(eDet){ console.error("❌ DETECTOR ERRO:", eDet); }
+          // ===== FIM DETECTOR =====
+
 
           // ---- (todo tu bloque tal cual; no lo recorto) ----
           // Antilink de grupo
@@ -537,8 +649,11 @@ function loadPlugins() {
             const filePath = isGroup ? "./antidelete.json" : "./antideletepri.json";
             if ((isGroup && isAntideleteGroup) || (!isGroup && isAntideletePriv)) {
               if (!fs.existsSync(filePath)) fs.writeFileSync(filePath, JSON.stringify({}, null, 2));
+              if (!msg.message) return;
               const type = Object.keys(msg.message || {})[0];
+              if (!type) return;
               const content = msg.message[type];
+              if (!content) return;
               const idMsg = msg.key.id;
               const botNumber = sock.user.id.split(":")[0] + "@s.whatsapp.net";
               const senderId = msg.key.participant || (msg.key.fromMe ? botNumber : msg.key.remoteJid);
@@ -794,6 +909,28 @@ function loadPlugins() {
             }
           } catch (err) { console.error("❌ Error en lógica de muteo:", err); }
 
+          
+          // === NANO GATILHOS AUTO - POR GRUPO (index.js) - responde ADM e MEMBRO ===
+          try {
+            const nanoPath = require("path").resolve("./nano.json");
+            const fsNano = require("fs");
+            if (fsNano.existsSync(nanoPath)) {
+              const dbNano = JSON.parse(fsNano.readFileSync(nanoPath, "utf-8"));
+              const chatNano = msg.key.remoteJid;
+              const rawNano = msg.message?.conversation || msg.message?.extendedTextMessage?.text || msg.message?.imageMessage?.caption || "";
+              const bodyNano = rawNano.trim().toLowerCase();
+              const prefixNano = global.prefix || ".";
+              // não dispara em comandos
+              if (bodyNano && !bodyNano.startsWith(prefixNano) && dbNano[chatNano] && dbNano[chatNano][bodyNano]) {
+                const senderNano = msg.key.participant || msg.key.remoteJid;
+                const respostaNano = dbNano[chatNano][bodyNano];
+                console.log("✅ NANO INDEX VAI RESPONDER:", bodyNano, "->", respostaNano);
+                await sock.sendMessage(chatNano, { text: `👋 Olá @${senderNano.split("@")[0]}!\n\n${respostaNano}`, mentions: [senderNano] }, { quoted: msg });
+                return;
+              }
+            }
+          } catch (e) { console.error("nano index:", e); }
+
           // === Baneados (igual) ===
           try {
             const banPath = path.resolve("./ban.json");
@@ -951,10 +1088,15 @@ function loadPlugins() {
             }
           } catch (e) { console.error("❌ Error procesando comando restringido:", e); }
 
+          
           // === Dispatcher de comandos (igual) ===
           if (messageText.startsWith(global.prefix)) {
-            const command = messageText.slice(global.prefix.length).trim().split(" ")[0];
-            const args = messageText.slice(global.prefix.length + command.length).trim().split(" ");
+            let command = messageText.slice(global.prefix.length).trim().split(" ")[0];
+            let args = messageText.slice(global.prefix.length + command.length).trim().split(" ").filter(Boolean);
+            // Normaliza .c2 / .c2 r / .c12 cancelar -> command=c, args=[2, r]
+            const mC = command.match(/^c(\d+)$/i);
+            if (mC) { args = [mC[1], ...args]; command = "c"; }
+            // args antigos: const args = ... -> já feito acima, não duplicar
             handleCommand(sock, msg, command, args, sender);
           }
         } catch (error) {

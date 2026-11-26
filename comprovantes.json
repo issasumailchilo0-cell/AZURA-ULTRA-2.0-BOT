@@ -1,0 +1,32 @@
+{
+  "pendentes": {
+    "1": {
+      "sender": "33170703552689@lid",
+      "ref": "DKTB22V225",
+      "valor": 14,
+      "megas": "690MB",
+      "numero": "859307372",
+      "nome": "VICTORINO aos",
+      "chat": "120363430211638856@g.us"
+    },
+    "2": {
+      "sender": "33170703552689@lid",
+      "ref": "DQWB22V225",
+      "valor": 10,
+      "megas": "450MB",
+      "numero": "33170703552689",
+      "nome": "VICTORINO aos",
+      "chat": "120363430211638856@g.us",
+      "tipo": "mpesa"
+    }
+  },
+  "usadas": {
+    "DKMB22V225": "1",
+    "DKRB22V225": "2",
+    "DKTB22V225": "2",
+    "PP261124.1743.N82352.": "2",
+    "DQWB22V625": "3",
+    "PP271124.1743.N82352.": "3"
+  },
+  "aguardando": {}
+}
