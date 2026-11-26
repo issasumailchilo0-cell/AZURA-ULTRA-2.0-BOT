@@ -2,3 +2,7 @@ auth_info/
 node_modules/
 bot.log
 session/
+auth_info/
+node_modules/
+bot.log
+session/
