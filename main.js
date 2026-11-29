@@ -14219,7 +14219,40 @@ case 'g': {
       dbC.usadas[pend.ref] = id;
       delete dbC.pendentes[id];
       fsC.writeFileSync("./comprovantes.json", JSON.stringify(dbC,null,2));
-      return sock.sendMessage(chatId, { text: `✅ *@${pend.sender.split("@")[0]}* Pagamento confirmado!\n\n━━━━━━━━━━━━━━━━━━━\n🔑 *ID:* ${pend.ref}\n💰 *Valor:* ${pend.valor}MT\n📦 *Pacote:* 📅 *Diário:* ${pend.megas}\n📱 *Número:* ${pend.numero || pend.sender.split("@")[0]}\n👤 *Nome:* ${pend.nome || "Cliente"}\n━━━━━━━━━━━━━━━━━━━\n⏳ A tua ativação está a ser processada!.`, mentions: [pend.sender] }, { quoted: msg });
+      // ===== RANKING .c - NOVO TEXTO =====
+      let _megasStr = String(pend.megas||"");
+      let _numMegas = parseFloat(_megasStr.replace(",",".")) || 0;
+      let gbCompra = 0;
+      if (/MB/i.test(_megasStr)) gbCompra = _numMegas / 1024;
+      else if (/GB/i.test(_megasStr)) gbCompra = _numMegas;
+      else if (_numMegas >= 100) gbCompra = _numMegas / 1024; // se veio 1024 sem unidade, é MB
+      else gbCompra = _numMegas;
+      if (!gbCompra) { const mv = {20:1,30:1.5,50:3,100:7}; gbCompra = mv[parseInt(pend.valor)] || 1; }
+      let rankDB = {}; try { rankDB = JSON.parse(fsC.readFileSync("./ranking.json","utf-8")); } catch(e){}
+      if (!rankDB[chatId]) rankDB[chatId] = { data: "", users: {} };
+      const hojeStr = new Date().toLocaleDateString('pt-MZ');
+      if (rankDB[chatId].data !== hojeStr) { for (let k in rankDB[chatId].users) rankDB[chatId].users[k].hoje = 0; rankDB[chatId].data = hojeStr; }
+      if (!rankDB[chatId].users[pend.sender]) rankDB[chatId].users[pend.sender] = { nome: pend.nome||"Cliente", hoje: 0, total: 0 };
+      let uRank = rankDB[chatId].users[pend.sender];
+      uRank.nome = pend.nome || uRank.nome;
+      const eraPrimeiraHoje = uRank.hoje === 0;
+      uRank.hoje += gbCompra * 1024;
+      uRank.total += gbCompra;
+      fsC.writeFileSync("./ranking.json", JSON.stringify(rankDB,null,2));
+      let listaHoje = Object.entries(rankDB[chatId].users).sort((a,b)=>b[1].hoje-a[1].hoje);
+      let listaTotal = [...listaHoje].sort((a,b)=>b[1].total-a[1].total);
+      let posHoje = listaHoje.findIndex(x=>x[0]===pend.sender)+1;
+      let posTotal = listaTotal.findIndex(x=>x[0]===pend.sender)+1;
+      let totalClientes = listaHoje.length;
+      let maior = listaTotal[0] ? listaTotal[0][1].total : gbCompra;
+      let msgPrimeira = eraPrimeiraHoje ? "Você está fazendo a sua primeira compra do dia!" : "Obrigado pela sua compra!";
+      let totalHojeGB = (uRank.hoje / 1024).toFixed(2);
+      let textoMaior = posTotal === 1
+        ? `🥇 *Você é o maior comprador do grupo!* Você já tem um total acumulado de *${maior.toFixed(2)} GB*.\n_Continue comprando para manter o 1º lugar._`
+        : `🥇 O maior comprador do grupo já tem um total acumulado de *${maior.toFixed(2)} GB*.\n_Continue comprando para subir no ranking e ultrapassá-lo._`;
+      let textoNovo = `*Obrigado @${pend.sender.split("@")[0]}! ${msgPrimeira}*\n\n*💰 Compra de:* ${gbCompra.toFixed(2)} GB\n*📊 Total Hoje:* ${totalHojeGB} GB (${posHoje}º lugar)\n*📊 Total Acumulado:* ${uRank.total.toFixed(2)} GB\n*🏅 Posição no Ranking:* ${posTotal}º lugar (de ${totalClientes})\n\n${textoMaior}`;
+      return sock.sendMessage(chatId, { text: textoNovo, mentions: [pend.sender] }, { quoted: msg });
+      
     } catch(e){ console.error("c:",e); } break;
   }
   case "addpreco": {

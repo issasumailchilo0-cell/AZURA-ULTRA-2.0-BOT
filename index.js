@@ -446,6 +446,20 @@ function loadPlugins() {
               const senderKey = msg.key.participant || msg.key.remoteJid;
               const ag = compN.aguardando[senderKey] || compN.aguardando[sender];
               if (ag) {
+                // ===== BLOQUEIO DUPLICADO - AGUARDANDO (lugar certo) =====
+                let _refN = String(ag.ref||"").trim().toUpperCase().replace(/\.+$/,"");
+                if (_refN && compN.usadas && compN.usadas[_refN]) {
+                  delete compN.aguardando[senderKey]; delete compN.aguardando[sender];
+                  fsN.writeFileSync("./comprovantes.json", JSON.stringify(compN,null,2));
+                  await sock.sendMessage(chatId, { text: `🚨 *COMPROVANTE JÁ UTILIZADO!*\n🔑 *ID:* ${_refN}\n⚠️ Este comprovativo já foi usado no PAGAMENTO #${compN.usadas[_refN]}.`, mentions:[msg.key.participant || msg.key.remoteJid] }, { quoted: msg });
+                  return;
+                }
+                for (let _k in (compN.pendentes||{})) { if (String(compN.pendentes[_k].ref||"").trim().toUpperCase().replace(/\.+$/,"") === _refN) {
+                  delete compN.aguardando[senderKey]; delete compN.aguardando[sender];
+                  fsN.writeFileSync("./comprovantes.json", JSON.stringify(compN,null,2));
+                  await sock.sendMessage(chatId, { text: `🚨 *COMPROVANTE JÁ PENDENTE!*\n🔑 *ID:* ${_refN}\n⚠️ Já está à espera no PAGAMENTO #${_k}.`, mentions:[msg.key.participant || msg.key.remoteJid] }, { quoted: msg });
+                  return;
+                }}
                 const ids = Object.keys(compN.pendentes||{}).map(n=>parseInt(n)).filter(n=>!isNaN(n));
                 const nid = String((ids.length ? Math.max(...ids) : 0) + 1);
                 compN.pendentes[nid] = { ...ag, numero: rawNum, chat: chatId };
@@ -490,11 +504,37 @@ function loadPlugins() {
                 const nomeM = rawComp.match(/nome:\s*([A-Za-zÀ-ÿ ]+?)(?:\s+as\s|\s+de\s|\n|$)/i);
                 if (nomeM) nomeDest = nomeM[1].trim();
               }
+              ref = String(ref||"").trim().toUpperCase().replace(/\.+$/,"").replace(/\s+/g,"");
               console.log("🔍 DETECTOR parsed:", tipoConta, ref, valor, destino);
               if (ref && valor) {
                 const valorInt = String(Math.round(valor));
                 let numeroCli = "";
                 for (const l of rawComp.split("\n").map(s=>s.trim())) { if (/^\d{9}$/.test(l) && l !== destino) numeroCli = l; }
+                // ===== BLOQUEIO - COMPROVATIVO SOZINHO REPETIDO =====
+                {
+                  const fsB = require("fs");
+                  let compB = { pendentes:{}, usadas:{}, aguardando:{} };
+                  try { compB = JSON.parse(fsB.readFileSync("./comprovantes.json","utf-8")); } catch(e){}
+                  // 1. Já foi usado?
+                  if (compB.usadas && compB.usadas[ref]) {
+                    await sock.sendMessage(chatDet, { text: `🚨 *COMPROVANTE JÁ UTILIZADO!*\n🔑 *ID:* ${ref}\n⚠️ Este comprovativo já foi usado no PAGAMENTO #${compB.usadas[ref]}.`, mentions:[senderDet] }, { quoted: msg });
+                    return;
+                  }
+                  // 2. Já está pendente à espera do ADM?
+                  for (let _k in (compB.pendentes||{})) {
+                    if (String(compB.pendentes[_k].ref||"").trim().toUpperCase().replace(/\.+$/,"") === ref) {
+                      await sock.sendMessage(chatDet, { text: `🚨 *COMPROVANTE JÁ PENDENTE!*\n🔑 *ID:* ${ref}\n⚠️ Já está à espera no PAGAMENTO #${_k}.`, mentions:[senderDet] }, { quoted: msg });
+                      return;
+                    }
+                  }
+                  // 3. Já está aguardando número? Não guarda de novo
+                  for (let _k in (compB.aguardando||{})) {
+                    if (String(compB.aguardando[_k].ref||"").trim().toUpperCase().replace(/\.+$/,"") === ref) {
+                      await sock.sendMessage(chatDet, { text: `⚠️ *JÁ MANDASTE ESTE COMPROVATIVO!*\n🔑 *ID:* ${ref}\n📱 Só falta enviares o teu número de 9 dígitos.`, mentions:[senderDet] }, { quoted: msg });
+                      return;
+                    }
+                  }
+                }
                 if (!numeroCli) {
                   // Sem número no comprovativo -> pede, não inventa, não cria pendente
                   const fsD2 = require("fs");
@@ -529,8 +569,14 @@ Depois disso vou criar o teu PAGAMENTO para o ADM confirmar.`, mentions:[senderD
                 const contasTipo = contas[tipoConta] || [];
                 const labelTipo = tipoConta === "emola" ? "🟡 E-MOLA" : "🔴 M-PESA";
                 if (comp.usadas[ref]) {
-                  await sock.sendMessage(chatDet, { text: `🚨 *COMPROVANTE JÁ USADO!* ${labelTipo}\n🔖 Ref: \`${ref}\`` }, { quoted: msg });
-                } else if (!precos[valorInt]) {
+                  await sock.sendMessage(chatDet, { text: `🚨 *COMPROVANTE JÁ UTILIZADO!* ${labelTipo}\n🔑 *ID:* ${ref}\n⚠️ Este comprovativo já foi usado no PAGAMENTO #${comp.usadas[ref]}.`, mentions:[senderDet] }, { quoted: msg });
+                  return;
+                }
+                for (let _k in (comp.pendentes||{})) { if (String(comp.pendentes[_k].ref||"").trim().toUpperCase().replace(/\.+$/,"") === ref) {
+                  await sock.sendMessage(chatDet, { text: `🚨 *COMPROVANTE JÁ PENDENTE!* ${labelTipo}\n🔑 *ID:* ${ref}\n⚠️ Já está à espera no PAGAMENTO #${_k}.`, mentions:[senderDet] }, { quoted: msg });
+                  return;
+                }}
+                if (!precos[valorInt]) {
                   await sock.sendMessage(chatDet, { text: `❌ *VALOR SEM PACOTE* ${labelTipo}\n💰 ${valor}MT - usa .tabela` }, { quoted: msg });
                 } else if (contasTipo.length > 0 && destino && !contasTipo.some(c => (c.numero||"").slice(-9) === destino)) {
                   await sock.sendMessage(chatDet, { text: `❌ *REJEITADO* ${labelTipo}\n🔖 Ref: \`${ref}\`\n💰 ${valor}MT\n⚠️ Destino ${destino} não bate` }, { quoted: msg });
