@@ -1187,9 +1187,9 @@ Depois disso vou criar o teu PAGAMENTO para o ADM confirmar.`, mentions:[senderD
   }
 
   await startBot();
-})();const http = require('http');
-const PORT = process.env.PORT || 3000;
+})();
+const http = require('http');
 http.createServer((req, res) => {
   res.writeHead(200);
   res.end('AZURA ONLINE');
-}).listen(PORT, () => console.log('Servidor na porta ' + PORT));
+}).listen(process.env.PORT || 3000, () => console.log('Servidor ligado'));
